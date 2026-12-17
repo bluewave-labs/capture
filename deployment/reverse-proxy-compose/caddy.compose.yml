@@ -1,34 +1,35 @@
-networks:
-  capture-network:
-    driver: bridge
+# Capture behind Caddy, which gets and renews a free HTTPS certificate automatically.
+#
+# Needs a domain name whose DNS record points to this server, and inbound ports 80 and 443.
+# Put the domain and the API secret in a .env file next to this file, then start it:
+#
+#   printf 'CAPTURE_DOMAIN=capture.example.com\nAPI_SECRET=%s\n' "$(openssl rand -hex 32)" > .env
+#   docker compose -f caddy.compose.yml up -d
+#
+# In Checkmate, use https://capture.example.com/api/v1/metrics and the same secret.
 
 services:
   caddy:
     image: caddy:2.10-alpine
-    container_name: caddy
     restart: unless-stopped
+    command: caddy reverse-proxy --from ${CAPTURE_DOMAIN:?set CAPTURE_DOMAIN in .env} --to capture:59232
     ports:
       - "80:80"
       - "443:443"
+      - "443:443/udp"
     volumes:
-      - ./caddy/Caddyfile:/etc/caddy/Caddyfile
+      # Certificates live here; keep the volume so they are not requested again on every start
       - caddy_data:/data
-    networks:
-      - capture-network
 
   capture:
     image: ghcr.io/bluewave-labs/capture:latest
     restart: unless-stopped
-    expose:
-      - "59232"
+    # No published port: Capture is reachable only through Caddy, over HTTPS
     environment:
-      - API_SECRET=REPLACE_WITH_YOUR_SECRET
+      - API_SECRET=${API_SECRET:?set API_SECRET in .env}
       - GIN_MODE=release
-      - LISTEN=0.0.0.0
     volumes:
       - /etc/os-release:/etc/os-release:ro
-    networks:
-      - capture-network
 
 volumes:
   caddy_data:

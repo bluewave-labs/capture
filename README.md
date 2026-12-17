@@ -21,6 +21,7 @@ Capture is a hardware monitoring agent that collects hardware information from t
 - [Quick Start (Docker)](#quick-start-docker)
 - [Quick Start (Docker Compose)](#quick-start-docker-compose)
 - [Configuration](#configuration)
+  - [Choosing an API secret](#choosing-an-api-secret)
 - [Installation Options](#installation-options)
   - [Docker (Recommended)](#docker-recommended)
     - [Docker container metrics](#docker-container-metrics)
@@ -29,8 +30,7 @@ Capture is a hardware monitoring agent that collects hardware information from t
   - [Linux Systemd Service](#linux-systemd-service)
   - [macOS Launchd Service](#macos-launchd-service)
   - [Windows Service](#windows-service)
-  - [Reverse Proxy and SSL](#reverse-proxy-and-ssl)
-    - [Caddy](#caddy)
+  - [HTTPS with Caddy](#https-with-caddy)
 - [Using Capture with Checkmate](#using-capture-with-checkmate)
 - [Endpoints](#endpoints)
 - [API Documentation](#api-documentation)
@@ -114,7 +114,8 @@ services:
 
 | Variable     | Description                                                                                                                                                         | Default | Required |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | -------- |
-| `API_SECRET` | Authentication key ([Must match the secret you enter on Checkmate](https://docs.checkmate.so/users-guide/infrastructure-monitor#step-2-configure-general-settings)) | -       | Yes      |
+| `API_SECRET` | Authentication key. Use a long random value ([how to choose one](#choosing-an-api-secret)); it must match the secret you enter in Checkmate | -       | Yes, or `API_SECRET_FILE` |
+| `API_SECRET_FILE` | Path to a file that contains the authentication key, used instead of `API_SECRET`. A trailing newline is ignored | -       | No       |
 | `PORT`       | Server port number                                                                                                                                                  | 59232   | No       |
 | `LISTEN`     | IP address to bind to (e.g. `127.0.0.1` or `::1`), without a port or IPv6 brackets. Use an interface's IP address, not its name. | 0.0.0.0 | No |
 | `GIN_MODE`   | Gin(web framework) mode. Debug is for development                                                                                                                   | release | No       |
@@ -134,6 +135,45 @@ API_SECRET=your-secret-key LISTEN=127.0.0.1 ./capture
 ```
 
 When `LISTEN` is unset or empty, Capture listens on all IPv4 interfaces (`0.0.0.0`).
+
+### Choosing an API secret
+
+`API_SECRET` is a password that you choose. Capture accepts requests only when they carry it, and Checkmate sends it with every request, so enter the same value in Checkmate when you add the server. Use a long random value rather than a word:
+
+```shell
+# Linux and macOS
+openssl rand -hex 32
+```
+
+```powershell
+# Windows (PowerShell)
+$bytes = [byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes); -join ($bytes | ForEach-Object { $_.ToString('x2') })
+```
+
+The Linux, macOS and Windows install scripts generate one for you: press Enter at the secret prompt. They print it once, store it in a file that only administrators can read, and keep it when you run the script again to upgrade:
+
+| Platform | Secret file | Readable by |
+| -------- | ----------- | ----------- |
+| Linux    | `/etc/capture/capture.secret` | root |
+| macOS    | `/etc/capture/com.bluewavelabs.capture.secret` | root |
+| Windows  | `C:\ProgramData\Capture\capture.secret` | SYSTEM and Administrators |
+
+To keep the secret out of environment variables in your own setup, put it in a file and set `API_SECRET_FILE` to the file's path instead of setting `API_SECRET`. This also works with Docker and Kubernetes secrets:
+
+```yaml
+services:
+  capture:
+    image: ghcr.io/bluewave-labs/capture:latest
+    environment:
+      - API_SECRET_FILE=/run/secrets/capture_api_secret
+    secrets:
+      - capture_api_secret
+secrets:
+  capture_api_secret:
+    file: ./capture_api_secret.txt # create with: openssl rand -hex 32 > capture_api_secret.txt
+```
+
+Capture serves plain HTTP, so the secret crosses the network unencrypted. Across networks you do not trust, put Capture behind an HTTPS [reverse proxy](#https-with-caddy) or reach it over a VPN.
 For containers, keep `LISTEN=0.0.0.0` to allow connections through Docker port mappings or from other containers.
 
 ## Installation Options
@@ -235,7 +275,7 @@ An install script is provided at [`deployment/linux/install.sh`](./deployment/li
     curl -fsSL https://raw.githubusercontent.com/bluewave-labs/capture/main/deployment/linux/install.sh | sudo bash
     ```
 
-    The script will prompt you for `API_SECRET` if it is not supplied as an argument.
+    The script prompts for `API_SECRET` if it is not supplied as an argument; press Enter to generate a random one. It stores the secret in `/etc/capture/capture.secret`, readable by root only. See [Choosing an API secret](#choosing-an-api-secret).
 
 2. Supply options inline if preferred:
 
@@ -267,7 +307,7 @@ An install script is provided at [`deployment/linux/install.sh`](./deployment/li
 
     | Option           | Description                              | Default              |
     | ---------------- | ---------------------------------------- | -------------------- |
-    | `--api-secret`   | Authentication key (required)            | *(prompted)*         |
+    | `--api-secret`   | Authentication key             | *(prompted; Enter generates one)*         |
     | `--port`         | Port the agent listens on                | `59232`              |
     | `--listen`       | IP address the agent binds to            | `0.0.0.0`            |
     | `--install-dir`  | Directory to install the binary          | `/usr/local/bin`     |
@@ -287,7 +327,17 @@ An install script is provided at [`deployment/linux/install.sh`](./deployment/li
 
 If you prefer to configure the service manually, a template service file is provided at [`deployment/linux/capture.service`](./deployment/linux/capture.service).
 
-1. Edit the service file with your binary path, user, group, and secret key:
+1. Create the secret file, readable only by the user the service runs as (root here):
+
+    ```shell
+    sudo install -d -m 0700 /etc/capture
+    openssl rand -hex 32 | sudo tee /etc/capture/capture.secret >/dev/null
+    sudo chmod 0600 /etc/capture/capture.secret
+    ```
+
+    If you set a different `User` in the service file, `chown` the directory and the file to that user.
+
+2. Edit the service file with your binary path, user and group:
 
     ```shell
     nano deployment/linux/capture.service
@@ -295,13 +345,13 @@ If you prefer to configure the service manually, a template service file is prov
 
     S.M.A.R.T. usually needs root to read the drives. The install script runs the service as root; if you set a different `User`, `/api/v1/metrics/smart` may return permission errors.
 
-2. Copy it to the systemd unit directory:
+3. Copy it to the systemd unit directory:
 
     ```shell
     cp deployment/linux/capture.service /etc/systemd/system/
     ```
 
-3. Reload, enable, and start the service:
+4. Reload, enable, and start the service:
 
     ```shell
     systemctl daemon-reload
@@ -309,7 +359,7 @@ If you prefer to configure the service manually, a template service file is prov
     systemctl start capture
     ```
 
-4. Verify the service is running:
+5. Verify the service is running:
 
     ```shell
     systemctl status capture
@@ -327,7 +377,7 @@ An install script is provided at [`deployment/macos/install.sh`](./deployment/ma
     curl -fsSL https://raw.githubusercontent.com/bluewave-labs/capture/main/deployment/macos/install.sh | sudo bash
     ```
 
-    The script will prompt you for `API_SECRET` if it is not supplied as an argument.
+    The script prompts for `API_SECRET` if it is not supplied as an argument; press Enter to generate a random one. It stores the secret in `/etc/capture/com.bluewavelabs.capture.secret`, readable by root only. See [Choosing an API secret](#choosing-an-api-secret).
 
 2. Supply options inline if preferred:
 
@@ -359,7 +409,7 @@ An install script is provided at [`deployment/macos/install.sh`](./deployment/ma
 
     | Option           | Description                              | Default                      |
     | ---------------- | ---------------------------------------- | ---------------------------- |
-    | `--api-secret`   | Authentication key (required)            | *(prompted)*                 |
+    | `--api-secret`   | Authentication key             | *(prompted; Enter generates one)*                 |
     | `--port`         | Port the agent listens on                | `59232`                      |
     | `--listen`       | IP address the agent binds to            | `0.0.0.0`                    |
     | `--install-dir`  | Directory to install the binary          | `/usr/local/bin`             |
@@ -379,15 +429,23 @@ An install script is provided at [`deployment/macos/install.sh`](./deployment/ma
 
 If you prefer to configure the service manually, a template plist is provided at [`deployment/macos/capture.plist`](./deployment/macos/capture.plist).
 
-1. Edit the plist with your binary path, working directory, secret key, and any other settings you need:
+1. Create the secret file, readable by root only:
+
+    ```shell
+    sudo install -d -m 0700 /etc/capture
+    openssl rand -hex 32 | sudo tee /etc/capture/com.bluewavelabs.capture.secret >/dev/null
+    sudo chmod 0600 /etc/capture/com.bluewavelabs.capture.secret
+    ```
+
+2. Edit the plist with your binary path, working directory, and any other settings you need:
 
     ```shell
     nano deployment/macos/capture.plist
     ```
 
-    The install script runs the daemon as root. If you set a different `UserName`, S.M.A.R.T. may not be able to read every drive.
+    The install script runs the daemon as root. If you set a different `UserName`, `chown` `/etc/capture` and the secret file to that user, or Capture cannot read the secret. S.M.A.R.T. may then not be able to read every drive.
 
-2. Copy it to the launchd daemon directory and set the required permissions:
+3. Copy it to the launchd daemon directory and set the required permissions:
 
     ```shell
     cp deployment/macos/capture.plist /Library/LaunchDaemons/com.bluewavelabs.capture.plist
@@ -395,14 +453,14 @@ If you prefer to configure the service manually, a template plist is provided at
     chmod 644 /Library/LaunchDaemons/com.bluewavelabs.capture.plist
     ```
 
-3. Load and start the service:
+4. Load and start the service:
 
     ```shell
     sudo launchctl load /Library/LaunchDaemons/com.bluewavelabs.capture.plist
     sudo launchctl start com.bluewavelabs.capture
     ```
 
-4. Verify the service is running:
+5. Verify the service is running:
 
     ```shell
     sudo launchctl list | grep com.bluewavelabs.capture
@@ -421,7 +479,7 @@ A PowerShell install script is provided at [`deployment/windows/install.ps1`](./
     Invoke-RestMethod https://raw.githubusercontent.com/bluewave-labs/capture/main/deployment/windows/install.ps1 | Invoke-Expression
     ```
 
-    The script will prompt you for `API_SECRET` if it is not supplied as a parameter.
+    The script prompts for `API_SECRET` if it is not supplied as a parameter; press Enter to generate a random one. It stores the secret in `C:\ProgramData\Capture\capture.secret`, readable only by SYSTEM and Administrators. See [Choosing an API secret](#choosing-an-api-secret).
 
 2. Supply parameters inline if preferred:
 
@@ -451,7 +509,7 @@ A PowerShell install script is provided at [`deployment/windows/install.ps1`](./
 
     | Parameter      | Description                              | Default                      |
     | -------------- | ---------------------------------------- | ---------------------------- |
-    | `-APISecret`   | Authentication key (required)            | *(prompted)*                 |
+    | `-APISecret`   | Authentication key             | *(prompted; Enter generates one)*                 |
     | `-Port`        | Port the agent listens on                | `59232`                      |
     | `-Listen`      | IP address the agent binds to            | `0.0.0.0`                    |
     | `-InstallDir`  | Directory to install the binary          | `C:\Program Files\Capture`   |
@@ -468,35 +526,81 @@ A PowerShell install script is provided at [`deployment/windows/install.ps1`](./
 
 6. If the port is taken or the `-Listen` address does not exist yet (for example at boot, before DHCP assigns it), the service waits in *Start pending* and retries for up to 60 seconds. A configuration error, or a port that is still unavailable after that, stops the service with an error in the Windows Event Log (Application log, source `capture`).
 
-### Reverse Proxy and SSL
+### HTTPS with Caddy
 
-You can use a reverse proxy in front of the Capture service to handle HTTPS requests and SSL termination.
+Capture serves plain HTTP. To reach it over HTTPS, put [Caddy](https://caddyserver.com) in front of it: Caddy gets a free certificate from Let's Encrypt and renews it on its own. You need:
 
-#### Caddy
+- A domain name, such as `capture.example.com`, with a DNS A/AAAA record pointing to the server
+- Inbound TCP ports 80 and 443 open, so the certificate can be issued and Checkmate can connect
 
-```lua
-├deployment/reverse-proxy-compose/
-├── caddy/
-│   └── Caddyfile
-└── caddy.compose.yml
-```
+Then, in Checkmate, use `https://capture.example.com/api/v1/metrics` instead of the `http://` URL.
 
-1. Go to the `deployment/reverse-proxy-compose` directory
+If the server has no domain name or must not be reachable from the internet, connect Checkmate to Capture over a VPN instead.
 
-    ```shell
-    cd deployment/reverse-proxy-compose
-    ```
+#### Docker
 
-2. Replace `replacewithyourdomain.com` with your actual domain in [deployment/reverse-proxy-compose/caddy/Caddyfile](./deployment/reverse-proxy-compose/caddy/Caddyfile)
-3. Set `API_SECRET` environment variable for the Capture service in [deployment/reverse-proxy-compose/caddy.compose.yml](./deployment/reverse-proxy-compose/caddy.compose.yml).
-4. Ensure your domain’s DNS A/AAAA records point to this server’s IP.
-5. Open inbound TCP ports 80 and 443 on your firewall/security group.
-
-Start the Caddy reverse proxy
+The compose file runs Capture and Caddy together, with Capture reachable only through Caddy. There is nothing to edit: the domain and the secret go in a `.env` file.
 
 ```shell
+mkdir capture && cd capture
+curl -fsSLO https://raw.githubusercontent.com/bluewave-labs/capture/main/deployment/reverse-proxy-compose/caddy.compose.yml
+printf 'CAPTURE_DOMAIN=capture.example.com\nAPI_SECRET=%s\n' "$(openssl rand -hex 32)" > .env
+chmod 600 .env
 docker compose -f caddy.compose.yml up -d
 ```
+
+Replace `capture.example.com` with your domain. Read the secret for Checkmate with `cat .env`.
+
+#### Linux and macOS (install script)
+
+1. Make Capture listen only on the local machine, so it is reachable only through Caddy. Run the [install script](#linux-systemd-service) again with `--listen 127.0.0.1`; it keeps your secret:
+
+    ```shell
+    curl -fsSL https://raw.githubusercontent.com/bluewave-labs/capture/main/deployment/linux/install.sh \
+        | sudo bash -s -- --listen 127.0.0.1
+    ```
+
+    On macOS, use `deployment/macos/install.sh` in the URL.
+
+2. Install Caddy: on Debian and Ubuntu with the [official package](https://caddyserver.com/docs/install#debian-ubuntu-raspbian), on macOS with `brew install caddy`, elsewhere as described in [Install Caddy](https://caddyserver.com/docs/install).
+
+3. Replace the contents of the Caddyfile with this, using your domain. On Linux it is `/etc/caddy/Caddyfile`; on macOS, `$(brew --prefix)/etc/Caddyfile`:
+
+    ```caddy
+    capture.example.com {
+        reverse_proxy 127.0.0.1:59232
+    }
+    ```
+
+4. Load the configuration. On Linux, `sudo systemctl reload caddy`; on macOS, `sudo brew services start caddy`.
+
+#### Windows
+
+Run these in PowerShell **as Administrator**.
+
+1. Make Capture listen only on the local machine. Run the [install script](#windows-service) again with `-Listen 127.0.0.1`; it keeps your secret:
+
+    ```powershell
+    & ([scriptblock]::Create(
+        (Invoke-RestMethod https://raw.githubusercontent.com/bluewave-labs/capture/main/deployment/windows/install.ps1)
+    )) -Listen "127.0.0.1"
+    ```
+
+2. Download `caddy.exe` for Windows from the [Caddy download page](https://caddyserver.com/download) and save it as `C:\caddy\caddy.exe`.
+
+3. Create `C:\caddy\Caddyfile` with your domain:
+
+    ```powershell
+    Set-Content -Path C:\caddy\Caddyfile -Value "capture.example.com {`n    reverse_proxy 127.0.0.1:59232`n}"
+    ```
+
+4. Run Caddy as a Windows service and open the firewall:
+
+    ```powershell
+    sc.exe create caddy start= auto binPath= "C:\caddy\caddy.exe run --config C:\caddy\Caddyfile"
+    sc.exe start caddy
+    New-NetFirewallRule -DisplayName "Caddy HTTPS" -Direction Inbound -Protocol TCP -LocalPort 80,443 -Action Allow
+    ```
 
 ## Using Capture with Checkmate
 
