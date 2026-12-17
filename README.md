@@ -30,8 +30,7 @@ Capture is a hardware monitoring agent that collects hardware information from t
   - [Linux Systemd Service](#linux-systemd-service)
   - [macOS Launchd Service](#macos-launchd-service)
   - [Windows Service](#windows-service)
-  - [Reverse Proxy and SSL](#reverse-proxy-and-ssl)
-    - [Caddy](#caddy)
+  - [HTTPS with Caddy](#https-with-caddy)
 - [Using Capture with Checkmate](#using-capture-with-checkmate)
 - [Endpoints](#endpoints)
 - [API Documentation](#api-documentation)
@@ -174,7 +173,7 @@ secrets:
     file: ./capture_api_secret.txt # create with: openssl rand -hex 32 > capture_api_secret.txt
 ```
 
-Capture serves plain HTTP, so the secret crosses the network unencrypted. Across networks you do not trust, put Capture behind an HTTPS [reverse proxy](#reverse-proxy-and-ssl) or reach it over a VPN.
+Capture serves plain HTTP, so the secret crosses the network unencrypted. Across networks you do not trust, put Capture behind an HTTPS [reverse proxy](#https-with-caddy) or reach it over a VPN.
 For containers, keep `LISTEN=0.0.0.0` to allow connections through Docker port mappings or from other containers.
 
 ## Installation Options
@@ -527,35 +526,81 @@ A PowerShell install script is provided at [`deployment/windows/install.ps1`](./
 
 6. If the port is taken or the `-Listen` address does not exist yet (for example at boot, before DHCP assigns it), the service waits in *Start pending* and retries for up to 60 seconds. A configuration error, or a port that is still unavailable after that, stops the service with an error in the Windows Event Log (Application log, source `capture`).
 
-### Reverse Proxy and SSL
+### HTTPS with Caddy
 
-You can use a reverse proxy in front of the Capture service to handle HTTPS requests and SSL termination.
+Capture serves plain HTTP. To reach it over HTTPS, put [Caddy](https://caddyserver.com) in front of it: Caddy gets a free certificate from Let's Encrypt and renews it on its own. You need:
 
-#### Caddy
+- A domain name, such as `capture.example.com`, with a DNS A/AAAA record pointing to the server
+- Inbound TCP ports 80 and 443 open, so the certificate can be issued and Checkmate can connect
 
-```lua
-├deployment/reverse-proxy-compose/
-├── caddy/
-│   └── Caddyfile
-└── caddy.compose.yml
-```
+Then, in Checkmate, use `https://capture.example.com/api/v1/metrics` instead of the `http://` URL.
 
-1. Go to the `deployment/reverse-proxy-compose` directory
+If the server has no domain name or must not be reachable from the internet, connect Checkmate to Capture over a VPN instead.
 
-    ```shell
-    cd deployment/reverse-proxy-compose
-    ```
+#### Docker
 
-2. Replace `replacewithyourdomain.com` with your actual domain in [deployment/reverse-proxy-compose/caddy/Caddyfile](./deployment/reverse-proxy-compose/caddy/Caddyfile)
-3. Set `API_SECRET` environment variable for the Capture service in [deployment/reverse-proxy-compose/caddy.compose.yml](./deployment/reverse-proxy-compose/caddy.compose.yml).
-4. Ensure your domain’s DNS A/AAAA records point to this server’s IP.
-5. Open inbound TCP ports 80 and 443 on your firewall/security group.
-
-Start the Caddy reverse proxy
+The compose file runs Capture and Caddy together, with Capture reachable only through Caddy. There is nothing to edit: the domain and the secret go in a `.env` file.
 
 ```shell
+mkdir capture && cd capture
+curl -fsSLO https://raw.githubusercontent.com/bluewave-labs/capture/main/deployment/reverse-proxy-compose/caddy.compose.yml
+printf 'CAPTURE_DOMAIN=capture.example.com\nAPI_SECRET=%s\n' "$(openssl rand -hex 32)" > .env
+chmod 600 .env
 docker compose -f caddy.compose.yml up -d
 ```
+
+Replace `capture.example.com` with your domain. Read the secret for Checkmate with `cat .env`.
+
+#### Linux and macOS (install script)
+
+1. Make Capture listen only on the local machine, so it is reachable only through Caddy. Run the [install script](#linux-systemd-service) again with `--listen 127.0.0.1`; it keeps your secret:
+
+    ```shell
+    curl -fsSL https://raw.githubusercontent.com/bluewave-labs/capture/main/deployment/linux/install.sh \
+        | sudo bash -s -- --listen 127.0.0.1
+    ```
+
+    On macOS, use `deployment/macos/install.sh` in the URL.
+
+2. Install Caddy: on Debian and Ubuntu with the [official package](https://caddyserver.com/docs/install#debian-ubuntu-raspbian), on macOS with `brew install caddy`, elsewhere as described in [Install Caddy](https://caddyserver.com/docs/install).
+
+3. Replace the contents of the Caddyfile with this, using your domain. On Linux it is `/etc/caddy/Caddyfile`; on macOS, `$(brew --prefix)/etc/Caddyfile`:
+
+    ```caddy
+    capture.example.com {
+        reverse_proxy 127.0.0.1:59232
+    }
+    ```
+
+4. Load the configuration. On Linux, `sudo systemctl reload caddy`; on macOS, `sudo brew services start caddy`.
+
+#### Windows
+
+Run these in PowerShell **as Administrator**.
+
+1. Make Capture listen only on the local machine. Run the [install script](#windows-service) again with `-Listen 127.0.0.1`; it keeps your secret:
+
+    ```powershell
+    & ([scriptblock]::Create(
+        (Invoke-RestMethod https://raw.githubusercontent.com/bluewave-labs/capture/main/deployment/windows/install.ps1)
+    )) -Listen "127.0.0.1"
+    ```
+
+2. Download `caddy.exe` for Windows from the [Caddy download page](https://caddyserver.com/download) and save it as `C:\caddy\caddy.exe`.
+
+3. Create `C:\caddy\Caddyfile` with your domain:
+
+    ```powershell
+    Set-Content -Path C:\caddy\Caddyfile -Value "capture.example.com {`n    reverse_proxy 127.0.0.1:59232`n}"
+    ```
+
+4. Run Caddy as a Windows service and open the firewall:
+
+    ```powershell
+    sc.exe create caddy start= auto binPath= "C:\caddy\caddy.exe run --config C:\caddy\Caddyfile"
+    sc.exe start caddy
+    New-NetFirewallRule -DisplayName "Caddy HTTPS" -Direction Inbound -Protocol TCP -LocalPort 80,443 -Action Allow
+    ```
 
 ## Using Capture with Checkmate
 
