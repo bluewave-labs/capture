@@ -444,7 +444,7 @@ If you prefer to configure the service manually, a template plist is provided at
     nano deployment/macos/capture.plist
     ```
 
-    The install script runs the daemon as root. If you set a different `UserName`, S.M.A.R.T. may not be able to read every drive.
+    The install script runs the daemon as root. If you set a different `UserName`, `chown` `/etc/capture` and the secret file to that user, or Capture cannot read the secret. S.M.A.R.T. may then not be able to read every drive.
 
 3. Copy it to the launchd daemon directory and set the required permissions:
 

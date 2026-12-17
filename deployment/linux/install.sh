@@ -164,19 +164,36 @@ step "Configuration"
 
 # On a reinstall or upgrade, keep the secret Checkmate already uses: first from the
 # root-only secret file, then from a unit file written by an older installer.
+OLD_SECRET_UNREADABLE=false
 if [[ -z "$API_SECRET" && -f "$SECRET_FILE" ]]; then
+    # A file edited by hand may end in CRLF; $(...) drops only the LF.
     API_SECRET=$(cat "$SECRET_FILE")
+    API_SECRET=${API_SECRET%$'\r'}
     [[ -n "$API_SECRET" ]] && success "Keeping the existing API secret from $SECRET_FILE"
 fi
-if [[ -z "$API_SECRET" && -f "$SERVICE_FILE" ]]; then
+if [[ -z "$API_SECRET" && -f "$SERVICE_FILE" ]] && grep -q 'API_SECRET=' "$SERVICE_FILE"; then
     API_SECRET=$(sed -n 's/^Environment="API_SECRET=\(.*\)"$/\1/p' "$SERVICE_FILE")
-    [[ -n "$API_SECRET" ]] && success "Keeping the existing API secret from $SERVICE_FILE"
+    if [[ -z "$API_SECRET" ]]; then
+        # Hand-edited units quote differently; systemd has already parsed the unit, so ask it.
+        API_SECRET=$(systemctl show -p Environment --value "$SERVICE_NAME" 2>/dev/null \
+            | xargs -n1 printf '%s\n' 2>/dev/null | sed -n 's/^API_SECRET=//p' | head -n1) || true
+    fi
+    if [[ -n "$API_SECRET" ]]; then
+        success "Keeping the existing API secret from $SERVICE_FILE"
+    else
+        OLD_SECRET_UNREADABLE=true
+    fi
 fi
 
 # When the script is piped into bash, stdin is the script itself, so read from the terminal.
 if [[ -z "$API_SECRET" ]] && { : </dev/tty; } 2>/dev/null; then
+    if [[ "$OLD_SECRET_UNREADABLE" == true ]]; then
+        warn "$SERVICE_FILE sets API_SECRET, but it could not be read. Enter the secret Checkmate uses to keep the connection working."
+    fi
     read -rsp "Enter API_SECRET, or press Enter to generate a random one: " API_SECRET </dev/tty
     echo
+elif [[ -z "$API_SECRET" && "$OLD_SECRET_UNREADABLE" == true ]]; then
+    die "$SERVICE_FILE sets API_SECRET, but it could not be read. Run the script again with --api-secret and the secret Checkmate uses."
 fi
 
 if [[ -z "$API_SECRET" ]]; then
@@ -266,7 +283,8 @@ echo "  Listen address: $LISTEN"
 echo "  Port          : $PORT"
 echo "  Secret file   : $SECRET_FILE"
 echo ""
-if [[ "$SECRET_GENERATED" == true ]]; then
+# Print a generated secret only to a terminal, not into the logs of an unattended run.
+if [[ "$SECRET_GENERATED" == true && -t 1 ]]; then
     echo "  API secret (enter this in Checkmate when you add the server):"
     echo "    $API_SECRET"
     echo ""

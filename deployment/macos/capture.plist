@@ -31,6 +31,7 @@
 		<string>release</string>
 	</dict>
 
+	<!-- The secret file must belong to this user: sudo chown -R user_name:group_name /etc/capture -->
 	<key>UserName</key>
 	<string>user_name</string>
 

@@ -122,7 +122,9 @@ step "Configuration"
 # On a reinstall or upgrade, keep the secret Checkmate already uses: first from the
 # root-only secret file, then from a plist written by an older installer.
 if [[ -z "$API_SECRET" && -f "$SECRET_FILE" ]]; then
+    # A file edited by hand may end in CRLF; $(...) drops only the LF.
     API_SECRET=$(cat "$SECRET_FILE")
+    API_SECRET=${API_SECRET%$'\r'}
     [[ -n "$API_SECRET" ]] && success "Keeping the existing API secret from $SECRET_FILE"
 fi
 if [[ -z "$API_SECRET" && -f "$PLIST_FILE" ]]; then
@@ -236,7 +238,8 @@ echo "  Port          : $PORT"
 echo "  Plist path    : $PLIST_FILE"
 echo "  Secret file   : $SECRET_FILE"
 echo ""
-if [[ "$SECRET_GENERATED" == true ]]; then
+# Print a generated secret only to a terminal, not into the logs of an unattended run.
+if [[ "$SECRET_GENERATED" == true && -t 1 ]]; then
     echo "  API secret (enter this in Checkmate when you add the server):"
     echo "    $API_SECRET"
     echo ""

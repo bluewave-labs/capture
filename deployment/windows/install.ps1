@@ -104,7 +104,8 @@ $secretFile      = Join-Path $secretDir "$ServiceName.secret"
 $secretGenerated = $false
 
 if ([string]::IsNullOrWhiteSpace($APISecret) -and (Test-Path $secretFile)) {
-    $APISecret = [System.IO.File]::ReadAllText($secretFile)
+    # Notepad and Set-Content end the file in a line break, which is not part of the secret.
+    $APISecret = [System.IO.File]::ReadAllText($secretFile).TrimEnd([char[]]"`r`n")
     if (-not [string]::IsNullOrWhiteSpace($APISecret)) { Write-Host "Keeping the existing API secret from $secretFile" }
 }
 if ([string]::IsNullOrWhiteSpace($APISecret) -and (Test-Path $serviceKey)) {
@@ -206,7 +207,8 @@ Write-Host "  Listen address    : $Listen"
 Write-Host "  Port              : $Port"
 Write-Host "  Secret file       : $secretFile"
 Write-Host ""
-if ($secretGenerated) {
+# Print a generated secret only to a console, not into the logs of an unattended run.
+if ($secretGenerated -and -not [Console]::IsOutputRedirected) {
     Write-Host '  API secret (enter this in Checkmate when you add the server):'
     Write-Host "    $APISecret"
     Write-Host ''
