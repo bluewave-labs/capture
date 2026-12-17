@@ -18,8 +18,10 @@ ProtectKernelTunables=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
 
-## TODO: REPLACE WITH YOUR SECRET
-Environment="API_SECRET=your_secret_here"
+## The API secret is read from a file only the service user can read (see the README).
+## Create it with: sudo install -d -m 0700 /etc/capture && openssl rand -hex 32 | sudo tee /etc/capture/capture.secret >/dev/null && sudo chmod 0600 /etc/capture/capture.secret
+## Then give it to the User below, or the service cannot start: sudo chown -R user_name:group_name /etc/capture
+Environment="API_SECRET_FILE=/etc/capture/capture.secret"
 Environment="GIN_MODE=release"
 Environment="LISTEN=0.0.0.0"
 

@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Continue'
 $svc      = 'capture'
 $port     = 59232
-$secret   = 's3cret'
+$secret   = 's3cret-for-e2e-checks'
 $good     = @("API_SECRET=$secret", "PORT=$port", 'GIN_MODE=release')
 $failures = [System.Collections.Generic.List[string]]::new()
 
@@ -168,6 +168,28 @@ Check 'logs no error event' (@(Get-CaptureEvents | Where-Object { $_.LevelDispla
 $stopped = Wait-State 'Stopped' 20
 Check 'stops cleanly' ($stopped -ge 0) "(after ${stopped}s)"
 Show-Events
+Remove-Capture
+
+Section 'API_SECRET_FILE'
+# deployment/windows/install.ps1 stores the secret in a file and sets only API_SECRET_FILE.
+$secretFile = Join-Path $env:RUNNER_TEMP 'capture.secret'
+[System.IO.File]::WriteAllText($secretFile, "$secret`r`n")
+Install-Capture @("API_SECRET_FILE=$secretFile", "PORT=$port", 'GIN_MODE=release')
+Start-Capture
+$running = Wait-State 'Running' 30
+Check 'reaches Running' ($running -ge 0) "(after ${running}s)"
+$metrics = Get-Status '/api/v1/metrics' -Auth
+Check '/api/v1/metrics with the token from the file returns 200 or 207' ($metrics -in 200, 207) "(got $metrics)"
+Check '/api/v1/metrics without token returns 401' ((Get-Status '/api/v1/metrics') -eq 401)
+& sc.exe stop $svc | Out-Null
+$stopped = Wait-State 'Stopped' 20
+Check 'stops cleanly' ($stopped -ge 0) "(after ${stopped}s)"
+Show-Events
+Remove-Capture
+
+Section 'API_SECRET_FILE missing'
+Install-Capture @("API_SECRET_FILE=$(Join-Path $env:RUNNER_TEMP 'missing.secret')", "PORT=$port", 'GIN_MODE=release')
+Test-StartFailure 'API_SECRET_FILE'
 Remove-Capture
 
 Section 'API_SECRET missing'

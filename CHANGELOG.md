@@ -4,6 +4,41 @@
 
 Date-Format: YYYY-MM-DD
 
+## 2.1.0 (2026-12-17)
+
+**The API secret is now kept where only administrators can read it, the install scripts can generate one for you, and HTTPS with Caddy is a copy-and-paste setup.** This release also moves Capture to Go 1.27.5, which fixes security issues in its HTTP and JSON handling. It changes the agent only; Checkmate needs no update.
+
+### Features
+
+- New `API_SECRET_FILE` setting: Capture reads the secret from a file instead of the `API_SECRET` environment variable. This also works with Docker and Kubernetes secrets
+- The Linux, macOS and Windows install scripts generate a random secret when you press Enter at the prompt, and print it once at the end so you can enter it in Checkmate
+- Capture warns at startup when the API secret is shorter than 16 characters
+- HTTPS with Caddy needs no file edits: download the compose file, put the domain and secret in `.env`, and start it. The README also covers Caddy in front of install-script setups on Linux, macOS and Windows
+
+### Fixes
+
+- The install scripts no longer store the API secret where every local user can read it. Before, it sat in the systemd unit (also shown by `systemctl show`), in a world-readable launchd plist, or in the Windows service registry key. It now lives in a file only root can read, or only SYSTEM and Administrators on Windows
+- The Linux and macOS install scripts can now ask for the secret when piped into `sudo bash`
+- API tokens are compared in constant time, so response timing no longer reveals anything about the secret
+
+### Upgrade notes
+
+- Run the install script again to upgrade. It keeps your existing secret, moves it into the protected file, and points the service at it with `API_SECRET_FILE`, so Checkmate keeps working
+- Secret files: `/etc/capture/capture.secret` on Linux, `/etc/capture/com.bluewavelabs.capture.secret` on macOS, `C:\ProgramData\Capture\capture.secret` on Windows. Read the secret with `sudo cat` or, on Windows, `Get-Content` as administrator
+- If the Linux install script cannot read the existing secret from the old service file and no terminal is attached, it stops and asks you to pass `--api-secret`, instead of replacing the secret
+- `API_SECRET` still works as before. Set either `API_SECRET` or `API_SECRET_FILE`; Capture refuses to start when both are set
+- Docker, Compose and Helm setups need no change
+- The Caddy compose file now reads `CAPTURE_DOMAIN` and `API_SECRET` from a `.env` file, and the separate `caddy/Caddyfile` is gone. If you use the old compose setup, it keeps working as it is
+
+### Maintenance
+
+- Built with Go 1.27.5, which fixes reachable issues in `net/http` and `encoding/json`. `golang.org/x/net` is updated to v0.64.0 for the same HTTP/2 issues, and OpenTelemetry to v1.47.0 for GO-2026-6974
+- gopsutil updated to v4.26.11
+- CI actions updated (checkout, setup-go, docker login, upload-artifact)
+- The README has a new "Choosing an API secret" section, and the manual setup steps use a root-only secret file
+
+**Full Changelog**: https://github.com/bluewave-labs/capture/compare/v2.0.1...v2.1.0
+
 ## 2.0.1 (2026-11-23)
 
 **The Docker image now runs in release mode by default.** This patch release fixes the v2.0.0 image starting in debug mode and brings the README up to date for 2.0. It changes the agent only; Checkmate needs no update.

@@ -76,15 +76,22 @@ func main() {
 // startServer reads the configuration from the environment and starts serving.
 // It returns an error for invalid configuration or when the listen address cannot be bound.
 func startServer() (*server.Server, error) {
+	apiSecret, err := config.ResolveAPISecret(os.Getenv("API_SECRET"), os.Getenv("API_SECRET_FILE"))
+	if err != nil {
+		return nil, err
+	}
 	cfg, err := config.Load(
 		os.Getenv("PORT"),
-		os.Getenv("API_SECRET"),
+		apiSecret,
 		os.Getenv("LISTEN"),
 	)
 	if err != nil {
 		return nil, err
 	}
 	appConfig = cfg
+	if len(cfg.APISecret) < config.MinRecommendedSecretLength {
+		log.Printf("WARNING: the API secret is shorter than %d characters and may be easy to guess. Use a long random value, for example from: openssl rand -hex 32", config.MinRecommendedSecretLength)
+	}
 
 	if err := metric.ConfigureSmartDevices(os.Getenv("SMART_DEVICES")); err != nil {
 		return nil, err

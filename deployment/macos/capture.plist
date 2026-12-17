@@ -21,8 +21,8 @@
 
 	<key>EnvironmentVariables</key>
 	<dict>
-		<key>API_SECRET</key>
-		<string>your_secret_here</string>
+		<key>API_SECRET_FILE</key>
+		<string>/etc/capture/com.bluewavelabs.capture.secret</string>
 		<key>PORT</key>
 		<string>59232</string>
 		<key>LISTEN</key>
@@ -31,6 +31,7 @@
 		<string>release</string>
 	</dict>
 
+	<!-- The secret file must belong to this user: sudo chown -R user_name:group_name /etc/capture -->
 	<key>UserName</key>
 	<string>user_name</string>
 
