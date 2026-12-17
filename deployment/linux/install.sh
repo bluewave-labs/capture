@@ -11,7 +11,7 @@
 #                        --service-name capture
 #
 # Options:
-#   --api-secret   <string>   Authentication key for the Capture API  (required, prompted if omitted)
+#   --api-secret   <string>   Authentication key for the Capture API  (prompted if omitted; Enter generates one)
 #   --port         <int>      Port the server listens on              (default: 59232)
 #   --listen       <address>  IP address the server binds to          (default: 0.0.0.0)
 #   --install-dir  <path>     Directory to install the binary         (default: /usr/local/bin)
@@ -155,23 +155,55 @@ success "Binary installed: $INSTALL_PATH"
 # Step 6 – Collect configuration
 # ---------------------------------------------------------------------------
 
-if [[ -z "$API_SECRET" ]]; then
-    step "Configuration"
-    read -rsp "Enter API_SECRET (required): " API_SECRET
+SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
+CONFIG_DIR="/etc/capture"
+SECRET_FILE="${CONFIG_DIR}/${SERVICE_NAME}.secret"
+SECRET_GENERATED=false
+
+step "Configuration"
+
+# On a reinstall or upgrade, keep the secret Checkmate already uses: first from the
+# root-only secret file, then from a unit file written by an older installer.
+if [[ -z "$API_SECRET" && -f "$SECRET_FILE" ]]; then
+    API_SECRET=$(cat "$SECRET_FILE")
+    [[ -n "$API_SECRET" ]] && success "Keeping the existing API secret from $SECRET_FILE"
+fi
+if [[ -z "$API_SECRET" && -f "$SERVICE_FILE" ]]; then
+    API_SECRET=$(sed -n 's/^Environment="API_SECRET=\(.*\)"$/\1/p' "$SERVICE_FILE")
+    [[ -n "$API_SECRET" ]] && success "Keeping the existing API secret from $SERVICE_FILE"
+fi
+
+# When the script is piped into bash, stdin is the script itself, so read from the terminal.
+if [[ -z "$API_SECRET" ]] && { : </dev/tty; } 2>/dev/null; then
+    read -rsp "Enter API_SECRET, or press Enter to generate a random one: " API_SECRET </dev/tty
     echo
 fi
 
 if [[ -z "$API_SECRET" ]]; then
-    die "API_SECRET must not be empty."
+    API_SECRET=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    SECRET_GENERATED=true
+    success "Generated a random API secret."
 fi
+
+if [[ "$API_SECRET" == *$'\n'* ]]; then
+    die "API_SECRET must not contain a newline."
+fi
+if (( ${#API_SECRET} < 16 )); then
+    warn "API_SECRET is shorter than 16 characters and may be easy to guess."
+fi
+
+# Only root can read the secret; Capture reads it through API_SECRET_FILE.
+install -d -m 0700 -o root -g root "$CONFIG_DIR"
+(umask 077 && printf '%s' "$API_SECRET" > "$SECRET_FILE")
+chmod 0600 "$SECRET_FILE"
+chown root:root "$SECRET_FILE"
+success "API secret stored in $SECRET_FILE (readable by root only)"
 
 # ---------------------------------------------------------------------------
 # Step 7 – Create / update systemd service
 # ---------------------------------------------------------------------------
 
 step "Writing systemd service unit"
-
-SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 
 cat > "$SERVICE_FILE" <<EOF
 [Unit]
@@ -192,7 +224,7 @@ RestrictNamespaces=yes
 ProtectKernelTunables=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
-Environment="API_SECRET=${API_SECRET}"
+Environment="API_SECRET_FILE=${SECRET_FILE}"
 Environment="PORT=${PORT}"
 Environment="LISTEN=${LISTEN}"
 Environment="GIN_MODE=release"
@@ -232,6 +264,14 @@ echo "  Install path  : $INSTALL_PATH"
 echo "  Service name  : $SERVICE_NAME"
 echo "  Listen address: $LISTEN"
 echo "  Port          : $PORT"
+echo "  Secret file   : $SECRET_FILE"
+echo ""
+if [[ "$SECRET_GENERATED" == true ]]; then
+    echo "  API secret (enter this in Checkmate when you add the server):"
+    echo "    $API_SECRET"
+    echo ""
+fi
+echo "  Show the API secret later with: sudo cat $SECRET_FILE"
 echo ""
 echo "  Useful commands:"
 echo "    systemctl status  $SERVICE_NAME"

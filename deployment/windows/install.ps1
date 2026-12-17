@@ -10,7 +10,7 @@
     Name of the Windows service to create. Defaults to: capture
 
 .PARAMETER APISecret
-    Authentication secret for the Capture API. Prompted if not provided.
+    Authentication secret for the Capture API. Prompted if not provided; press Enter at the prompt to generate one.
 
 .PARAMETER Port
     Port the Capture server listens on. Defaults to: 59232
@@ -96,17 +96,67 @@ Copy-Item -Path $binaryPath -Destination $targetBinary -Force
 Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host "Installed: $targetBinary"
 
-# Collect API secret
+# Collect API secret. On a reinstall or upgrade, keep the secret Checkmate already uses:
+# first from the protected secret file, then from the service environment an older installer wrote.
+$serviceKey      = "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName"
+$secretDir       = Join-Path $env:ProgramData 'Capture'
+$secretFile      = Join-Path $secretDir "$ServiceName.secret"
+$secretGenerated = $false
+
+if ([string]::IsNullOrWhiteSpace($APISecret) -and (Test-Path $secretFile)) {
+    $APISecret = [System.IO.File]::ReadAllText($secretFile)
+    if (-not [string]::IsNullOrWhiteSpace($APISecret)) { Write-Host "Keeping the existing API secret from $secretFile" }
+}
+if ([string]::IsNullOrWhiteSpace($APISecret) -and (Test-Path $serviceKey)) {
+    $serviceProps = Get-ItemProperty -Path $serviceKey
+    $oldSecret    = $null
+    if ($serviceProps.PSObject.Properties['Environment']) {
+        $oldSecret = @($serviceProps.Environment) | Where-Object { $_ -like 'API_SECRET=*' } | Select-Object -First 1
+    }
+    if ($oldSecret) {
+        $APISecret = $oldSecret.Substring('API_SECRET='.Length)
+        Write-Host 'Keeping the existing API secret from the service configuration'
+    }
+}
 if ([string]::IsNullOrWhiteSpace($APISecret)) {
-    $secureSecret = Read-Host 'Enter API_SECRET' -AsSecureString
+    $secureSecret = Read-Host 'Enter API_SECRET, or press Enter to generate a random one' -AsSecureString
     $bstr         = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureSecret)
     $APISecret    = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($bstr)
     [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
 }
 if ([string]::IsNullOrWhiteSpace($APISecret)) {
-    Write-Error 'API_SECRET must not be empty.'
+    $bytes = New-Object byte[] 32
+    $rng   = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $rng.GetBytes($bytes)
+    $rng.Dispose()
+    $APISecret       = -join ($bytes | ForEach-Object { $_.ToString('x2') })
+    $secretGenerated = $true
+    Write-Host 'Generated a random API secret.'
+}
+if ($APISecret -match "[\r\n]") {
+    Write-Error 'API_SECRET must not contain a line break.'
     exit 1
 }
+if ($APISecret.Length -lt 16) {
+    Write-Warning 'API_SECRET is shorter than 16 characters and may be easy to guess.'
+}
+
+# Store the secret in a file only SYSTEM and Administrators can read; Capture reads it through API_SECRET_FILE.
+# The service registry key, where environment variables live, is readable by every local user.
+# Well-known SIDs keep the grants independent of the Windows display language.
+New-Item -ItemType Directory -Path $secretDir -Force | Out-Null
+& icacls.exe $secretDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Could not restrict access to $secretDir (icacls exit code $LASTEXITCODE)."
+    exit 1
+}
+[System.IO.File]::WriteAllText($secretFile, $APISecret)
+& icacls.exe $secretFile /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Could not restrict access to $secretFile (icacls exit code $LASTEXITCODE)."
+    exit 1
+}
+Write-Host "API secret stored in $secretFile (readable by SYSTEM and Administrators only)"
 
 # Create or update the Windows service
 if ($existingService) {
@@ -124,9 +174,9 @@ if ($existingService) {
 
 # Write environment variables into the service registry key
 Set-ItemProperty `
-    -Path  "HKLM:\SYSTEM\CurrentControlSet\Services\$ServiceName" `
+    -Path  $serviceKey `
     -Name  'Environment' `
-    -Value @("API_SECRET=$APISecret", "PORT=$Port", "LISTEN=$Listen", "GIN_MODE=release") `
+    -Value @("API_SECRET_FILE=$secretFile", "PORT=$Port", "LISTEN=$Listen", "GIN_MODE=release") `
     -Type  MultiString
 
 # Restart the service automatically if it crashes (after 5s, 10s, then every 30s).
@@ -154,6 +204,14 @@ Write-Host "  Install directory : $InstallDir"
 Write-Host "  Service name      : $ServiceName"
 Write-Host "  Listen address    : $Listen"
 Write-Host "  Port              : $Port"
+Write-Host "  Secret file       : $secretFile"
+Write-Host ""
+if ($secretGenerated) {
+    Write-Host '  API secret (enter this in Checkmate when you add the server):'
+    Write-Host "    $APISecret"
+    Write-Host ''
+}
+Write-Host "  Show the API secret later, as administrator: Get-Content '$secretFile'"
 Write-Host ""
 Write-Host "  Get-Service $ServiceName"
 Write-Host "  Stop-Service $ServiceName"
