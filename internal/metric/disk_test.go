@@ -128,6 +128,7 @@ func TestShouldIncludePartition(t *testing.T) {
 	}{
 		{"block device", disk.PartitionStat{Device: "/dev/sda1", Mountpoint: "/", Fstype: "ext4"}, true},
 		{"loop device as root", disk.PartitionStat{Device: "/dev/loop5", Mountpoint: "/", Fstype: "ext4"}, true},
+		{"read-only image as root", disk.PartitionStat{Device: "/dev/loop0", Mountpoint: "/", Fstype: "squashfs"}, false},
 		{"loop device elsewhere", disk.PartitionStat{Device: "/dev/loop0", Mountpoint: "/snap/core/123", Fstype: "squashfs"}, false},
 		{"zfs dataset", disk.PartitionStat{Device: "rpool/data", Mountpoint: "/mnt/data", Fstype: "zfs"}, true},
 		{"pseudo filesystem", disk.PartitionStat{Device: "tmpfs", Mountpoint: "/run", Fstype: "tmpfs"}, false},

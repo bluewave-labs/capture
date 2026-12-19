@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,6 +25,12 @@ func isLoopbackDevice(p disk.PartitionStat) bool {
 // isRootMount checks if the partition is mounted at the filesystem root.
 func isRootMount(p disk.PartitionStat) bool {
 	return p.Mountpoint == "/"
+}
+
+// isReadOnlyImage checks if the partition holds a read-only image filesystem,
+// whose usage is always 100%.
+func isReadOnlyImage(p disk.PartitionStat) bool {
+	return slices.Contains([]string{"squashfs", "iso9660", "erofs"}, p.Fstype)
 }
 
 // isZFSFilesystem checks if the partition type is ZFS.
@@ -73,8 +80,8 @@ func shouldIncludePartition(partition disk.PartitionStat) bool {
 		return true
 	}
 
-	// Skip loopback devices, except the root filesystem
-	if isLoopbackDevice(partition) && !isRootMount(partition) {
+	// Skip loopback devices, except a writable root filesystem
+	if isLoopbackDevice(partition) && (!isRootMount(partition) || isReadOnlyImage(partition)) {
 		return false
 	}
 
@@ -112,6 +119,10 @@ func collectPartitionMetrics(partition disk.PartitionStat) (*DiskData, CustomErr
 		ioStats, ioErr = collectZFSIOStats(partition.Device)
 	} else {
 		ioStats, ioErr = collectIOStats(partition.Device)
+		// Loop device counters may be hidden inside containers (e.g. lxcfs); report usage only.
+		if isLoopbackDevice(partition) {
+			ioErr = nil
+		}
 	}
 	if ioErr != nil {
 		errs = append(errs, *ioErr)
