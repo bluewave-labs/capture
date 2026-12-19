@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"slices"
 	"testing"
+
+	"github.com/shirou/gopsutil/v4/disk"
 )
 
 // TestDiskMetricsContent verifies that disk metrics can be collected and contain valid data.
@@ -111,5 +113,32 @@ func TestBuildDeviceKeyCandidates_AddsDMForMapper(t *testing.T) {
 	candidates := buildDeviceKeyCandidates("/dev/mapper/" + name)
 	if !slices.Contains(candidates, "dm-0") {
 		t.Fatalf("expected candidates to include dm-0, got %v", candidates)
+	}
+}
+
+func TestShouldIncludePartition(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix device paths are filtered out on Windows")
+	}
+
+	tests := []struct {
+		name      string
+		partition disk.PartitionStat
+		want      bool
+	}{
+		{"block device", disk.PartitionStat{Device: "/dev/sda1", Mountpoint: "/", Fstype: "ext4"}, true},
+		{"loop device as root", disk.PartitionStat{Device: "/dev/loop5", Mountpoint: "/", Fstype: "ext4"}, true},
+		{"loop device elsewhere", disk.PartitionStat{Device: "/dev/loop0", Mountpoint: "/snap/core/123", Fstype: "squashfs"}, false},
+		{"zfs dataset", disk.PartitionStat{Device: "rpool/data", Mountpoint: "/mnt/data", Fstype: "zfs"}, true},
+		{"pseudo filesystem", disk.PartitionStat{Device: "tmpfs", Mountpoint: "/run", Fstype: "tmpfs"}, false},
+		{"efi partition", disk.PartitionStat{Device: "/dev/EFI", Mountpoint: "/boot/efi", Fstype: "vfat"}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := shouldIncludePartition(tt.partition); got != tt.want {
+				t.Errorf("shouldIncludePartition(%+v) = %v, want %v", tt.partition, got, tt.want)
+			}
+		})
 	}
 }

@@ -21,6 +21,11 @@ func isLoopbackDevice(p disk.PartitionStat) bool {
 	return strings.Contains(p.Device, "/dev/loop")
 }
 
+// isRootMount checks if the partition is mounted at the filesystem root.
+func isRootMount(p disk.PartitionStat) bool {
+	return p.Mountpoint == "/"
+}
+
 // isZFSFilesystem checks if the partition type is ZFS.
 func isZFSFilesystem(p disk.PartitionStat) bool {
 	return p.Fstype == "zfs"
@@ -68,8 +73,8 @@ func shouldIncludePartition(partition disk.PartitionStat) bool {
 		return true
 	}
 
-	// Skip loopback devices
-	if isLoopbackDevice(partition) {
+	// Skip loopback devices, except the root filesystem
+	if isLoopbackDevice(partition) && !isRootMount(partition) {
 		return false
 	}
 
