@@ -4,6 +4,20 @@
 
 Date-Format: YYYY-MM-DD
 
+## 2.1.1 (2026-12-19)
+
+**Capture now reports the root disk when `/` is mounted from a loop device, as in Proxmox LXC containers.** This release changes the agent only; Checkmate needs no update.
+
+  ### Fixes
+
+  - The root filesystem (`/`) now shows up in disk metrics when it is mounted from a loop device such as `/dev/loop5`. Before, it was skipped and only other mounts were reported. Other loop mounts, such as snap packages, and read-only image roots are still left out (Linux only)
+
+  ### Upgrade notes
+
+  - No new environment variables and no changes to the API response
+
+**Full Changelog**: https://github.com/bluewave-labs/capture/compare/v2.1.0...v2.1.1
+
 ## 2.1.0 (2026-12-17)
 
 **The API secret is now kept where only administrators can read it, the install scripts can generate one for you, and HTTPS with Caddy is a copy-and-paste setup.** This release also moves Capture to Go 1.27.5, which fixes security issues in its HTTP and JSON handling. It changes the agent only; Checkmate needs no update.
