@@ -45,7 +45,7 @@ jobs:
           exit 1
 
       - name: Run Schemathesis Tests
-        uses: schemathesis/action@b0cacf86f25caaa79ac110cc2077afd70fdd67ff # v3.1.0
+        uses: schemathesis/action@21bf6e21c84877e5623e649bef771f75693a82b8 # v3.3.0
         with:
           schema: './openapi.yml'
           base-url: 'http://localhost:59232'
