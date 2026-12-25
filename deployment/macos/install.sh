@@ -63,7 +63,9 @@ RELEASE_JSON=$(curl -fsSL \
     -H "Accept: application/vnd.github+json" \
     https://api.github.com/repos/bluewave-labs/capture/releases/latest)
 
-VERSION=$(echo "$RELEASE_JSON" | grep -m1 '"tag_name"' | cut -d'"' -f4)
+# A here-string, because echo can die of SIGPIPE when grep stops at the first match,
+# and pipefail would then end the script.
+VERSION=$(grep -m1 '"tag_name"' <<< "$RELEASE_JSON" | cut -d'"' -f4)
 VERSION_NUM=${VERSION#v}
 
 success "Latest version: $VERSION"
