@@ -141,8 +141,19 @@ func TestDiskFilesystemMetrics(t *testing.T) {
 			// Format & Mount.
 			env.FormatAndMount()
 
+			var before uint64
+			if tc.fs == "zfs" {
+				test.ShellRun(t, "zfs", "create", "-p", env.zpoolName+"/home/user")
+				before = zfsWriteBytes(t, env.zpoolName)
+			}
+
 			// Data Ingestion.
 			env.WriteTestData(testDataMB)
+			if tc.fs == "zfs" {
+				if after := zfsWriteBytes(t, env.zpoolName); after <= before {
+					t.Fatalf("ZFS write counter did not advance: %d -> %d", before, after)
+				}
+			}
 
 			// Metric validation.
 			totalBytes, freeBytes, usedBytes, usagePct := collectMetricsForMount(t, env.mountPoint)
@@ -217,4 +228,25 @@ func TestDiskFilesystemMetrics(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Require Capture's own counters here. The disk.Usage fallback only tests capacity.
+func zfsWriteBytes(t *testing.T, pool string) uint64 {
+	t.Helper()
+	rows, errs := metric.CollectDiskMetrics()
+	samples := make(map[string][4]uint64)
+	for _, row := range rows {
+		d, ok := row.(*metric.DiskData)
+		if !ok || (d.Device != pool && d.Device != pool+"/home/user") {
+			continue
+		}
+		if d.ReadBytes == nil || d.WriteBytes == nil || d.ReadTime == nil || d.WriteTime == nil {
+			t.Fatalf("missing ZFS counters for %s: %v", d.Device, errs)
+		}
+		samples[d.Device] = [4]uint64{*d.ReadBytes, *d.WriteBytes, *d.ReadTime, *d.WriteTime}
+	}
+	if len(samples) != 2 || samples[pool] != samples[pool+"/home/user"] {
+		t.Fatalf("expected a shared pool sample, got %v", samples)
+	}
+	return samples[pool][1]
 }

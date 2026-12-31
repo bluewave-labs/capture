@@ -10,6 +10,7 @@ on:
         # Only run this workflow when files related to the disk filesystem integration tests are changed
       - .github/workflows/disk-fs-integration.yml
       - internal/metric/disk*.go
+      - internal/metric/zfs*.go
       - internal/metric/raid*.go
       - internal/system/**
       - test/integration/disk_*.go
