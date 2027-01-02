@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Fails when Capture's code reaches a known vulnerability that has a fixed version.
 #
-# Reachable vulnerabilities without a fix (for example in github.com/docker/docker,
-# whose fixes ship only in the newer github.com/moby/moby modules) are reported as
-# warnings, so they stay visible without blocking every pull request.
+# Reachable vulnerabilities without a fix are reported as warnings, so they stay
+# visible without blocking every pull request.
 #
 # Usage: govulncheck-gate.sh <govulncheck -format json output>
 set -euo pipefail
