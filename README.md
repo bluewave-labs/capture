@@ -195,6 +195,8 @@ Image tags: `latest` points at the newest published release and moves only when 
 
 S.M.A.R.T. is not available in the Docker image, because it needs smartctl and direct access to the drives. Use a [system installation](#system-installation) if you need drive health.
 
+ZFS read and write rates are not available in the Docker image, because they need the `zpool` command and access to the host's disks. Disk usage is still reported. Use a [system installation](#system-installation) if you need them.
+
 Or build locally:
 
 ```shell
